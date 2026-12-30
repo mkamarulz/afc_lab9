@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Debug build ONLY: allow cleartext HTTP to local Flask dev server (10.0.2.2 or LAN IP). -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

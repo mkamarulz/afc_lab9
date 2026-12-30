@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">PY Station Sync</string>
+    <string name="demo_fare_label">demo fare, not official</string>
+    <string name="nav_gate">Gate</string>
+    <string name="nav_stations">Stations</string>
+    <string name="nav_compare">Compare</string>
+    <string name="offline_mode">Offline mode</string>
+    <string name="offline_mode_desc">Queue taps locally in Room without sending to server</string>
+    <string name="online_mode_desc">Send queued taps to central server automatically</string>
+    <string name="pick_station">Select station</string>
+    <string name="search_stations_hint">Search code or station name</string>
+    <string name="create_transaction">Create gate transaction</string>
+    <string name="generate_five_journeys">Generate 5 journeys</string>
+    <string name="save_and_queue">Save &amp; queue</string>
+    <string name="sync_now">Sync now</string>
+    <string name="server_settings">Server</string>
+    <string name="risk_note_title">Offline balance risk</string>
+    <string name="risk_note_body">Accepting gate taps offline without checking the card\'s live balance against the central system exposes the operator to overdrafts and unrecoverable negative balances, double-spending or cloned card reuse across stations, delayed hotlist blocking for lost or stolen cards, and revenue reconciliation delays until batches arrive.</string>
+</resources>

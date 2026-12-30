@@ -1,0 +1,6 @@
+{
+  "name": "PY Station Sync",
+  "description": "Teaching demo of station-to-central-system fare collection sync for the MRT Putrajaya Line using Room, WorkManager, and a Flask SQLite server.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,140 @@
+name: CD Release (Android CLI)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish Release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Resolve release tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="$REF_NAME"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android CLI
+        run: |
+          curl -fsSL https://dl.google.com/android/cli/latest/linux_x86_64/install.sh | bash
+          ANDROID_BIN="$(command -v android || find "$HOME" -maxdepth 5 -type f -name android -perm -u+x 2>/dev/null | head -n 1)"
+          if [ -z "$ANDROID_BIN" ]; then
+            echo "Android CLI binary not found after install" >&2
+            exit 1
+          fi
+          echo "$(dirname "$ANDROID_BIN")" >> "$GITHUB_PATH"
+          "$ANDROID_BIN" --version
+
+      - name: Ensure gradlew is executable
+        run: chmod +x gradlew
+
+      - name: Prepare debug keystore
+        run: |
+          if [ ! -f debug.keystore ]; then
+            if [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
+
+      - name: Run unit & Robolectric tests with Android CLI
+        run: android build :app:testDebugUnitTest
+
+      - name: Build debug APK with Android CLI
+        run: android build :app@debug
+
+      - name: Build signed release APK (when signing secrets are configured)
+        id: signed_release
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            KEYSTORE_FILE="$RUNNER_TEMP/upload-keystore.jks"
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+            KEYSTORE_PATH="$KEYSTORE_FILE" android build :app@release
+            rm -f "$KEYSTORE_FILE"
+            echo "built=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Signing secrets not configured; publishing debug APK only."
+            echo "built=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Stage release artifacts and checksums
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          SIGNED_BUILT: ${{ steps.signed_release.outputs.built }}
+        run: |
+          mkdir -p release
+          rm -f release/*.apk release/SHA256SUMS.txt
+          cp app/build/outputs/apk/debug/app-debug.apk "release/py-station-sync-${RELEASE_TAG}-debug.apk"
+          if [ "$SIGNED_BUILT" = "true" ] && [ -f app/build/outputs/apk/release/app-release.apk ]; then
+            cp app/build/outputs/apk/release/app-release.apk "release/py-station-sync-${RELEASE_TAG}-release.apk"
+          fi
+          (cd release && sha256sum *.apk > SHA256SUMS.txt)
+          cat release/SHA256SUMS.txt
+
+      - name: Upload workflow release artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: py-station-sync-${{ steps.meta.outputs.tag }}
+          path: |
+            release/*.apk
+            release/SHA256SUMS.txt
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: PY Station Sync ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            release/*.apk
+            release/SHA256SUMS.txt

@@ -1,0 +1,125 @@
+name: CI (Android CLI & Flask Server)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-ci:
+    name: Android CI (Android CLI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android CLI
+        run: |
+          curl -fsSL https://dl.google.com/android/cli/latest/linux_x86_64/install.sh | bash
+          ANDROID_BIN="$(command -v android || find "$HOME" -maxdepth 5 -type f -name android -perm -u+x 2>/dev/null | head -n 1)"
+          if [ -z "$ANDROID_BIN" ]; then
+            echo "Android CLI binary not found after install" >&2
+            exit 1
+          fi
+          echo "$(dirname "$ANDROID_BIN")" >> "$GITHUB_PATH"
+          "$ANDROID_BIN" --version
+
+      - name: Ensure gradlew is executable
+        run: chmod +x gradlew
+
+      - name: Prepare debug keystore
+        run: |
+          if [ ! -f debug.keystore ]; then
+            if [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
+
+      - name: Verify Gradle version
+        run: ./gradlew --version
+
+      - name: Run unit & Robolectric tests with Android CLI
+        run: android build :app:testDebugUnitTest
+
+      - name: Build debug APK with Android CLI
+        run: android build :app@debug
+
+      - name: Stage APK and checksum in release/
+        run: |
+          mkdir -p release
+          cp app/build/outputs/apk/debug/app-debug.apk release/py-station-sync-debug.apk
+          (cd release && sha256sum py-station-sync-debug.apk > SHA256SUMS.txt)
+          cat release/SHA256SUMS.txt
+
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: py-station-sync-debug-apk
+          path: |
+            release/py-station-sync-debug.apk
+            release/SHA256SUMS.txt
+          retention-days: 14
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-test-reports
+          path: app/build/reports/tests/testDebugUnitTest/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  server-ci:
+    name: Flask Server CI
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: server/requirements.txt
+
+      - name: Install server dependencies
+        run: pip install -r server/requirements.txt
+
+      - name: Run Flask server unit tests
+        run: python3 -m unittest discover -s server -p "test_*.py" -v
